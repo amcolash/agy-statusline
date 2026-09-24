@@ -5,20 +5,18 @@ Status line for the **Antigravity CLI** (`agy`) — displays the active model, s
 ## What it shows
 
 ```
-Claude Sonnet 4.6 (Thinking) │ ✍️  27% │ my-project (main*) │ Google AI Pro
-
-claude 5h ●●○○○○○○○○  21% ⟳ 20:40
-claude 7d ●○○○○○○○○○  16% ⟳ jul 4, 20:57
+Gemini 3.7 Flash │ Context: 26% │ my-project (main*)
+Quota 5h ●○○○○○○○○○  15.00% ⟳ now │ Quota 7d ●○○○○○○○○○  12.34% ⟳ in 5d 8h │ Daily Left 113.62%
 ```
 
 | Field | Description |
 |-------|-------------|
 | Model | Active model for the current session |
-| `✍️ %` | Context window usage for the current session |
+| Context % | Context window usage for the current session |
 | Directory (branch*) | Working directory + git branch (`*` = uncommitted changes) |
-| Plan | Account tier (Google AI Pro, etc.) |
-| `claude/gemini 5h` | 5-hour rolling quota for the active model pool |
-| `claude/gemini 7d` | Weekly quota for the active model pool |
+| `Quota 5h` | 5-hour rolling quota consumption and reset time |
+| `Quota 7d` | Weekly quota consumption and reset time |
+| `Daily Left` | Remaining budget through today ($100\% = 1$ full day of baseline allowance) |
 
 > The quota pool shown (`claude` or `gemini`) is automatically detected based on the active model — no configuration needed.
 

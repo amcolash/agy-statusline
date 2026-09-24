@@ -4,19 +4,22 @@ set -f
 input=$(cat)
 
 if [ -z "$input" ]; then
-    printf "agy"
-    exit 0
+  printf "agy"
+  exit 0
 fi
 
-# ── Colors ──────────────────────────────────────────────
-blue='\033[38;2;0;153;255m'
-orange='\033[38;2;255;176;85m'
-green='\033[38;2;0;175;80m'
-cyan='\033[38;2;86;182;194m'
-red='\033[38;2;255;85;85m'
-yellow='\033[38;2;230;200;0m'
-white='\033[38;2;220;220;220m'
-magenta='\033[38;2;180;140;255m'
+# ── Standard Terminal ANSI Colors ────────────────────────
+black='\033[30m'
+red='\033[31m'
+green='\033[32m'
+yellow='\033[33m'
+blue='\033[34m'
+magenta='\033[35m'
+cyan='\033[36m'
+white='\033[37m'
+orange='\033[33m' # Standard terminals map orange to yellow/amber
+
+bright_black='\033[90m'
 dim='\033[2m'
 reset='\033[0m'
 
@@ -24,48 +27,84 @@ sep=" ${dim}│${reset} "
 
 # ── Helpers ─────────────────────────────────────────────
 color_for_pct() {
-    local pct=$1
-    if [ "$pct" -ge 90 ]; then printf "$red"
-    elif [ "$pct" -ge 70 ]; then printf "$yellow"
-    elif [ "$pct" -ge 50 ]; then printf "$orange"
-    else printf "$green"
-    fi
+  local pct=${1%.*} # Strip decimal for integer comparison
+  if [ "${pct:-0}" -ge 90 ]; then
+    printf "$red"
+  elif [ "${pct:-0}" -ge 70 ]; then
+    printf "$yellow"
+  elif [ "${pct:-0}" -ge 50 ]; then
+    printf "$orange"
+  else
+    printf "$green"
+  fi
 }
 
 build_bar() {
-    local pct=$1
-    local width=$2
-    [ "$pct" -lt 0 ] 2>/dev/null && pct=0
-    [ "$pct" -gt 100 ] 2>/dev/null && pct=100
+  local pct=${1%.*} # Strip decimal for integer comparison
+  local width=$2
+  [ "${pct:-0}" -lt 0 ] 2>/dev/null && pct=0
+  [ "${pct:-0}" -gt 100 ] 2>/dev/null && pct=100
 
-    local filled=$(( pct * width / 100 ))
-    local empty=$(( width - filled ))
-    local bar_color
-    bar_color=$(color_for_pct "$pct")
+  local filled=$((pct * width / 100))
+  local empty=$((width - filled))
+  local bar_color
+  bar_color=$(color_for_pct "$pct")
 
-    local filled_str="" empty_str=""
-    for ((i=0; i<filled; i++)); do filled_str+="●"; done
-    for ((i=0; i<empty; i++)); do empty_str+="○"; done
+  local filled_str="" empty_str=""
+  for ((i = 0; i < filled; i++)); do filled_str+="●"; done
+  for ((i = 0; i < empty; i++)); do empty_str+="○"; done
 
-    printf "${bar_color}${filled_str}${dim}${empty_str}${reset}"
+  printf "${bar_color}${filled_str}${dim}${empty_str}${reset}"
 }
 
-format_reset_time() {
-    local reset_iso=$1
-    local style=$2  # "time" for 5h, "datetime" for 7d
-    [ -z "$reset_iso" ] || [ "$reset_iso" = "null" ] && return
+format_relative_time() {
+  local reset_iso=$1
+  [ -z "$reset_iso" ] || [ "$reset_iso" = "null" ] && return
 
-    local epoch
-    epoch=$(date -d "$reset_iso" +%s 2>/dev/null)
-    [ -z "$epoch" ] && return
+  local target_epoch now_epoch diff
+  target_epoch=$(date -d "$reset_iso" +%s 2>/dev/null)
+  [ -z "$target_epoch" ] && return
 
-    local result
-    if [ "$style" = "time" ]; then
-        result=$(date -d "@$epoch" +"%H:%M" 2>/dev/null)
+  now_epoch=$(date +%s)
+  diff=$((target_epoch - now_epoch))
+
+  if [ "$diff" -le 0 ]; then
+    printf "now"
+    return
+  fi
+
+  local days=$((diff / 86400))
+  local hours=$(((diff % 86400) / 3600))
+  local mins=$(((diff % 3600) / 60))
+
+  if [ "$days" -gt 0 ]; then
+    if [ "$hours" -gt 0 ]; then
+      printf "in %dd %dh" "$days" "$hours"
     else
-        result=$(date -d "@$epoch" +"%b %-d, %H:%M" 2>/dev/null | tr '[:upper:]' '[:lower:]')
+      printf "in %dd" "$days"
     fi
-    printf "%s" "$result"
+  elif [ "$hours" -gt 0 ]; then
+    if [ "$mins" -gt 0 ]; then
+      printf "in %dh %dm" "$hours" "$mins"
+    else
+      printf "in %dh" "$hours"
+    fi
+  elif [ "$mins" -gt 0 ]; then
+    printf "in %dm" "$mins"
+  else
+    printf "in <1m"
+  fi
+}
+
+color_for_daily() {
+  local daily=$1
+  awk -v d="$daily" -v g="$green" -v y="$yellow" -v o="$orange" -v r="$red" 'BEGIN {
+    val = d + 0;
+    if (val >= 50) printf "%s", g;
+    else if (val >= 0) printf "%s", y;
+    else if (val >= -100) printf "%s", o;
+    else printf "%s", r;
+  }'
 }
 
 # ── Extract JSON data ────────────────────────────────────
@@ -76,95 +115,130 @@ dirname=$(basename "$cwd")
 
 ctx_pct=$(echo "$input" | jq -r '.context_window.used_percentage // 0' | awk '{printf "%.0f", $1}')
 agent_state=$(echo "$input" | jq -r '.agent_state // ""')
-plan_tier=$(echo "$input" | jq -r '.plan_tier // ""')
-terminal_width=$(echo "$input" | jq -r '.terminal_width // 80')
 
 # ── Git info ─────────────────────────────────────────────
 git_branch=""
 git_dirty=""
 if git -C "$cwd" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    git_branch=$(git -C "$cwd" symbolic-ref --short HEAD 2>/dev/null)
-    if [ -n "$(git -C "$cwd" --no-optional-locks status --porcelain 2>/dev/null)" ]; then
-        git_dirty="*"
-    fi
+  git_branch=$(git -C "$cwd" symbolic-ref --short HEAD 2>/dev/null)
+  if [ -n "$(git -C "$cwd" --no-optional-locks status --porcelain 2>/dev/null)" ]; then
+    git_dirty="*"
+  fi
 fi
 
 # ── Agent state icon ─────────────────────────────────────
 state_icon=""
 case "$agent_state" in
-    working|running) state_icon="⚡ " ;;
-    idle)            state_icon="" ;;
-    *)               state_icon="" ;;
+working | running) state_icon="⚡ " ;;
+idle) state_icon="" ;;
+*) state_icon="" ;;
 esac
-
-# ── LINE 1: Model │ Context % │ Directory (branch) │ Plan ──
-ctx_color=$(color_for_pct "$ctx_pct")
-
-line1="${blue}${model_name}${reset}"
-line1+="${sep}"
-line1+="✍️  ${ctx_color}${ctx_pct}%${reset}"
-line1+="${sep}"
-line1+="${state_icon}${cyan}${dirname}${reset}"
-if [ -n "$git_branch" ]; then
-    line1+=" ${green}(${git_branch}${red}${git_dirty}${green})${reset}"
-fi
-if [ -n "$plan_tier" ] && [ "$plan_tier" != "null" ]; then
-    line1+="${sep}${dim}${plan_tier}${reset}"
-fi
 
 # ── Detect model pool (3p = Claude/Anthropic, gemini = Google) ──
 model_id=$(echo "$input" | jq -r '.model.id // ""' | tr '[:upper:]' '[:lower:]')
 if echo "$model_id" | grep -qiE 'claude|anthropic|3p'; then
-    quota_pool="3p"
+  q5h_key="3p-5h"
+  qwk_key="3p-weekly"
+  pool_label="Quota"
 else
-    quota_pool="gemini"
+  q5h_key="gemini-5h"
+  qwk_key="gemini-weekly"
+  pool_label="Quota"
 fi
 
-# ── Quota lines (from agy JSON — only active pool) ───────────────
+# ── Format Quotas ────────────────────────────────────────
 bar_width=10
-quota_lines=""
-
-if [ "$quota_pool" = "3p" ]; then
-    q5h_key="3p-5h"
-    qwk_key="3p-weekly"
-    pool_label="claude"
-else
-    q5h_key="gemini-5h"
-    qwk_key="gemini-weekly"
-    pool_label="gemini"
-fi
+q5h_str=""
+qwk_str=""
+daily_str=""
 
 # 5h quota
 q5h_remaining=$(echo "$input" | jq -r ".quota.\"${q5h_key}\".remaining_fraction // empty")
 if [ -n "$q5h_remaining" ]; then
-    q5h_pct=$(echo "$q5h_remaining" | awk '{printf "%.0f", (1 - $1) * 100}')
-    q5h_reset_iso=$(echo "$input" | jq -r ".quota.\"${q5h_key}\".reset_time // empty")
-    q5h_bar=$(build_bar "$q5h_pct" "$bar_width")
-    q5h_color=$(color_for_pct "$q5h_pct")
-    q5h_pct_fmt=$(printf "%3d" "$q5h_pct")
-    q5h_reset_fmt=$(format_reset_time "$q5h_reset_iso" "time")
+  q5h_pct=$(echo "$q5h_remaining" | awk '{printf "%.2f", (1 - $1) * 100}')
+  q5h_reset_iso=$(echo "$input" | jq -r ".quota.\"${q5h_key}\".reset_time // empty")
+  q5h_bar=$(build_bar "$q5h_pct" "$bar_width")
+  q5h_color=$(color_for_pct "$q5h_pct")
+  q5h_pct_fmt=$(awk -v p="$q5h_pct" 'BEGIN {printf "%.2f", p}')
+  q5h_rel_time=$(format_relative_time "$q5h_reset_iso")
 
-    quota_lines+="${white}${pool_label} 5h${reset} ${q5h_bar} ${q5h_color}${q5h_pct_fmt}%${reset}"
-    [ -n "$q5h_reset_fmt" ] && quota_lines+=" ${dim}⟳${reset} ${white}${q5h_reset_fmt}${reset}"
+  q5h_str="${white}${pool_label} 5h${reset} ${q5h_bar}  ${q5h_color}${q5h_pct_fmt}%${reset}"
+  [ -n "$q5h_rel_time" ] && q5h_str+=" ${dim}⟳${reset} ${white}${q5h_rel_time}${reset}"
 fi
 
 # weekly quota
 qwk_remaining=$(echo "$input" | jq -r ".quota.\"${qwk_key}\".remaining_fraction // empty")
+qwk_reset_iso=$(echo "$input" | jq -r ".quota.\"${qwk_key}\".reset_time // empty")
 if [ -n "$qwk_remaining" ]; then
-    qwk_pct=$(echo "$qwk_remaining" | awk '{printf "%.0f", (1 - $1) * 100}')
-    qwk_reset_iso=$(echo "$input" | jq -r ".quota.\"${qwk_key}\".reset_time // empty")
-    qwk_bar=$(build_bar "$qwk_pct" "$bar_width")
-    qwk_color=$(color_for_pct "$qwk_pct")
-    qwk_pct_fmt=$(printf "%3d" "$qwk_pct")
-    qwk_reset_fmt=$(format_reset_time "$qwk_reset_iso" "datetime")
+  qwk_pct=$(echo "$qwk_remaining" | awk '{printf "%.2f", (1 - $1) * 100}')
+  qwk_bar=$(build_bar "$qwk_pct" "$bar_width")
+  qwk_color=$(color_for_pct "$qwk_pct")
+  qwk_pct_fmt=$(awk -v p="$qwk_pct" 'BEGIN {printf "%.2f", p}')
+  qwk_rel_time=$(format_relative_time "$qwk_reset_iso")
 
-    [ -n "$quota_lines" ] && quota_lines+="\n"
-    quota_lines+="${white}${pool_label} 7d${reset} ${qwk_bar} ${qwk_color}${qwk_pct_fmt}%${reset}"
-    [ -n "$qwk_reset_fmt" ] && quota_lines+=" ${dim}⟳${reset} ${white}${qwk_reset_fmt}${reset}"
+  qwk_str="${white}${pool_label} 7d${reset} ${qwk_bar}  ${qwk_color}${qwk_pct_fmt}%${reset}"
+  [ -n "$qwk_rel_time" ] && qwk_str+=" ${dim}⟳${reset} ${white}${qwk_rel_time}${reset}"
 fi
 
-# ── Output ───────────────────────────────────────────────
-printf "%b" "$line1"
-[ -n "$quota_lines" ] && printf "\n\n%b" "$quota_lines"
+# daily remaining quota calculation (100% = 1 day allowance = 1/7th weekly quota)
+if [ -n "$qwk_remaining" ] && [ -n "$qwk_reset_iso" ] && [ "$qwk_reset_iso" != "null" ]; then
+  qwk_reset_epoch=$(date -d "$qwk_reset_iso" +%s 2>/dev/null)
+  if [ -n "$qwk_reset_epoch" ]; then
+    now_epoch=$(date +%s)
+    diff=$((qwk_reset_epoch - now_epoch))
+    [ "$diff" -lt 0 ] && diff=0
+    [ "$diff" -gt 604800 ] && diff=604800
+
+    daily_left=$(awk -v diff="$diff" -v rem="$qwk_remaining" 'BEGIN {
+      elapsed = 604800 - diff;
+      day_num = int(elapsed / 86400) + 1;
+      if (day_num > 7) day_num = 7;
+      if (day_num < 1) day_num = 1;
+
+      used_fraction = 1 - rem;
+      used_days = used_fraction * 7;
+
+      daily_left_days = day_num - used_days;
+      total_rem_days = rem * 7;
+      if (daily_left_days > total_rem_days) daily_left_days = total_rem_days;
+
+      daily_pct = daily_left_days * 100;
+      printf "%.2f", daily_pct;
+    }')
+
+    daily_color=$(color_for_daily "$daily_left")
+    daily_fmt=$(awk -v d="$daily_left" 'BEGIN { printf "%.2f", d + 0 }')
+
+    daily_str="${white}Daily Left${reset} ${daily_color}${daily_fmt}%${reset}"
+  fi
+fi
+
+# ── Assemble Two Line Output ────────────────────────────
+ctx_color=$(color_for_pct "$ctx_pct")
+
+line1="${blue}${model_name}${reset}${sep}Context: ${ctx_color}${ctx_pct}%${reset}${sep}${state_icon}${cyan}${dirname}${reset}"
+if [ -n "$git_branch" ]; then
+  line1+=" ${green}(${git_branch}${red}${git_dirty}${green})${reset}"
+fi
+
+quota_items=()
+[ -n "$q5h_str" ] && quota_items+=("$q5h_str")
+[ -n "$qwk_str" ] && quota_items+=("$qwk_str")
+[ -n "$daily_str" ] && quota_items+=("$daily_str")
+
+line2=""
+for item in "${quota_items[@]}"; do
+  if [ -z "$line2" ]; then
+    line2="$item"
+  else
+    line2+="${sep}${item}"
+  fi
+done
+
+if [ -n "$line2" ]; then
+  printf "%b\n%b\n" "$line1" "$line2"
+else
+  printf "%b\n" "$line1"
+fi
 
 exit 0
