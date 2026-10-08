@@ -8,6 +8,14 @@ if [ -z "$input" ]; then
   exit 0
 fi
 
+# Asynchronously forward quota data to agy-babysitter web UI
+(
+  curl -s -X POST http://127.0.0.1:8080/api/quota \
+    -H "Content-Type: application/json" \
+    --data-raw "$input" \
+    --max-time 0.2 >/dev/null 2>&1 || true
+) &
+
 # ── Standard Terminal ANSI Colors ────────────────────────
 black='\033[30m'
 red='\033[31m'
@@ -20,6 +28,8 @@ white='\033[37m'
 orange='\033[33m' # Standard terminals map orange to yellow/amber
 
 bright_black='\033[90m'
+gray='\033[90m'
+grey='\033[90m'
 dim='\033[2m'
 reset='\033[0m'
 
@@ -28,12 +38,10 @@ sep=" ${dim}│${reset} "
 # ── Helpers ─────────────────────────────────────────────
 color_for_pct() {
   local pct=${1%.*} # Strip decimal for integer comparison
-  if [ "${pct:-0}" -ge 90 ]; then
+  if [ "${pct:-0}" -ge 67 ]; then
     printf "$red"
-  elif [ "${pct:-0}" -ge 70 ]; then
+  elif [ "${pct:-0}" -ge 34 ]; then
     printf "$yellow"
-  elif [ "${pct:-0}" -ge 50 ]; then
-    printf "$orange"
   else
     printf "$green"
   fi
@@ -98,13 +106,41 @@ format_relative_time() {
 
 color_for_daily() {
   local daily=$1
-  awk -v d="$daily" -v g="$green" -v y="$yellow" -v o="$orange" -v r="$red" 'BEGIN {
+  awk -v d="$daily" -v g="$green" -v y="$yellow" -v r="$red" 'BEGIN {
     val = d + 0;
-    if (val >= 50) printf "%s", g;
-    else if (val >= 0) printf "%s", y;
-    else if (val >= -100) printf "%s", o;
+    if (val >= 67) printf "%s", g;
+    else if (val >= 34) printf "%s", y;
     else printf "%s", r;
   }'
+}
+
+build_daily_bar() {
+  local val=$1
+  local width=$2
+
+  local filled
+  filled=$(awk -v v="$val" -v w="$width" 'BEGIN {
+    pct = v + 0;
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    f = int(pct * w / 100);
+    if (f < 0) f = 0;
+    if (f > w) f = w;
+    print f;
+  }')
+
+  local empty=$((width - filled))
+  [ "$empty" -lt 0 ] && empty=0
+  [ "$empty" -gt "$width" ] && empty=$width
+
+  local bar_color
+  bar_color=$(color_for_daily "$val")
+
+  local filled_str="" empty_str=""
+  for ((i = 0; i < filled; i++)); do filled_str+="●"; done
+  for ((i = 0; i < empty; i++)); do empty_str+="○"; done
+
+  printf "${bar_color}${filled_str}${dim}${empty_str}${reset}"
 }
 
 # ── Extract JSON data ────────────────────────────────────
@@ -129,7 +165,7 @@ fi
 # ── Agent state icon ─────────────────────────────────────
 state_icon=""
 case "$agent_state" in
-working | running) state_icon="⚡ " ;;
+working | running) state_icon="  " ;;
 idle) state_icon="" ;;
 *) state_icon="" ;;
 esac
@@ -147,7 +183,7 @@ else
 fi
 
 # ── Format Quotas ────────────────────────────────────────
-bar_width=10
+bar_width=7
 q5h_str=""
 qwk_str=""
 daily_str=""
@@ -162,8 +198,8 @@ if [ -n "$q5h_remaining" ]; then
   q5h_pct_fmt=$(awk -v p="$q5h_pct" 'BEGIN {printf "%.2f", p}')
   q5h_rel_time=$(format_relative_time "$q5h_reset_iso")
 
-  q5h_str="${white}${pool_label} 5h${reset} ${q5h_bar}  ${q5h_color}${q5h_pct_fmt}%${reset}"
-  [ -n "$q5h_rel_time" ] && q5h_str+=" ${dim}⟳${reset} ${white}${q5h_rel_time}${reset}"
+  q5h_str="${pool_label} 5h ${q5h_bar}  ${q5h_color}${q5h_pct_fmt}%${reset}"
+  [ -n "$q5h_rel_time" ] && q5h_str+=" ${dim}⟳${reset} ${q5h_rel_time}"
 fi
 
 # weekly quota
@@ -176,8 +212,8 @@ if [ -n "$qwk_remaining" ]; then
   qwk_pct_fmt=$(awk -v p="$qwk_pct" 'BEGIN {printf "%.2f", p}')
   qwk_rel_time=$(format_relative_time "$qwk_reset_iso")
 
-  qwk_str="${white}${pool_label} 7d${reset} ${qwk_bar}  ${qwk_color}${qwk_pct_fmt}%${reset}"
-  [ -n "$qwk_rel_time" ] && qwk_str+=" ${dim}⟳${reset} ${white}${qwk_rel_time}${reset}"
+  qwk_str="${pool_label} 7d ${qwk_bar}  ${qwk_color}${qwk_pct_fmt}%${reset}"
+  [ -n "$qwk_rel_time" ] && qwk_str+=" ${dim}⟳${reset} ${qwk_rel_time}"
 fi
 
 # daily remaining quota calculation (100% = 1 day allowance = 1/7th weekly quota)
@@ -206,25 +242,30 @@ if [ -n "$qwk_remaining" ] && [ -n "$qwk_reset_iso" ] && [ "$qwk_reset_iso" != "
       printf "%.2f", daily_pct;
     }')
 
+    daily_bar=$(build_daily_bar "$daily_left" "$bar_width")
     daily_color=$(color_for_daily "$daily_left")
     daily_fmt=$(awk -v d="$daily_left" 'BEGIN { printf "%.2f", d + 0 }')
 
-    daily_str="${white}Daily Left${reset} ${daily_color}${daily_fmt}%${reset}"
+    daily_str="Daily Left ${daily_bar}  ${daily_color}${daily_fmt}%${reset}"
   fi
 fi
 
 # ── Assemble Two Line Output ────────────────────────────
 ctx_color=$(color_for_pct "$ctx_pct")
 
-line1="${blue}${model_name}${reset}${sep}Context: ${ctx_color}${ctx_pct}%${reset}${sep}${state_icon}${cyan}${dirname}${reset}"
+line1="Context: ${ctx_color}${ctx_pct}%${reset}"
+[ -n "$daily_str" ] && line1+="${sep}${daily_str}"
+line1+="${sep}${cyan}${dirname}${reset}"
+
 if [ -n "$git_branch" ]; then
   line1+=" ${green}(${git_branch}${red}${git_dirty}${green})${reset}"
 fi
 
+line1+="${sep}${blue}${model_name}${reset}"
+
 quota_items=()
 [ -n "$q5h_str" ] && quota_items+=("$q5h_str")
 [ -n "$qwk_str" ] && quota_items+=("$qwk_str")
-[ -n "$daily_str" ] && quota_items+=("$daily_str")
 
 line2=""
 for item in "${quota_items[@]}"; do
