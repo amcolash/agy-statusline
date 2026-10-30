@@ -26,7 +26,8 @@ if [ -f "$STATUSLINE_BACKUP" ]; then
     ok "Restored previous statusline from backup"
 elif [ -f "$STATUSLINE_DEST" ]; then
     rm "$STATUSLINE_DEST"
-    ok "Removed ${dim}statusline.sh${reset}"
+    [ -f "$HOME/.gemini/statusline.py" ] && rm "$HOME/.gemini/statusline.py"
+    ok "Removed statusline scripts from ${dim}$HOME/.gemini/${reset}"
 else
     warn "No statusline found — nothing to remove"
 fi

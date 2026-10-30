@@ -22,7 +22,7 @@ Quota 5h ●○○○○○○  15.00% ⟳ now │ Quota 7d ●○○○○○�
 
 ## Requirements
 
-- [`jq`](https://jqlang.github.io/jq/) — for JSON parsing
+- `python3` (standard library only)
 - `git` — for branch info
 - `agy` (Antigravity CLI) installed and configured
 
@@ -49,7 +49,8 @@ This restores your previous statusline (if any) and removes the `statusLine` ent
 ```
 agy-statusline/
 ├── bin/
-│   ├── statusline.sh   # Main script (copied to ~/.gemini/)
+│   ├── statusline.py   # Main Python script (copied to ~/.gemini/)
+│   ├── statusline.sh   # Backward-compatible wrapper
 │   ├── install.sh      # Installer
 │   └── uninstall.sh    # Uninstaller
 └── README.md

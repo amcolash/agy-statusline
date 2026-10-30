@@ -24,16 +24,19 @@ echo -e "  ${dim}─────────────────────
 echo
 
 # ── Check deps ───────────────────────────────────────────
-for dep in jq git; do
+for dep in python3 jq git; do
     command -v "$dep" >/dev/null 2>&1 || fail "Missing dependency: $dep  →  install it and retry"
 done
-ok "Dependencies found (jq, git)"
+ok "Dependencies found (python3, jq, git)"
 
 # ── Check agy dir ────────────────────────────────────────
 [ -d "$AGY_DIR" ] || fail "Antigravity CLI not found at $AGY_DIR — is agy installed?"
 ok "Found agy config at ${dim}$AGY_DIR${reset}"
 
-# ── Copy script ──────────────────────────────────────────
+# ── Copy scripts ─────────────────────────────────────────
+STATUSLINE_PY_DEST="$HOME/.gemini/statusline.py"
+STATUSLINE_PY_SRC="$SCRIPT_DIR/statusline.py"
+
 if [ -f "$STATUSLINE_DEST" ]; then
     cp "$STATUSLINE_DEST" "${STATUSLINE_DEST}.bak"
     warn "Backed up existing statusline to ${dim}statusline.sh.bak${reset}"
@@ -41,7 +44,10 @@ fi
 
 cp "$STATUSLINE_SRC" "$STATUSLINE_DEST"
 chmod +x "$STATUSLINE_DEST"
-ok "Installed statusline to ${dim}$STATUSLINE_DEST${reset}"
+
+cp "$STATUSLINE_PY_SRC" "$STATUSLINE_PY_DEST"
+chmod +x "$STATUSLINE_PY_DEST"
+ok "Installed statusline scripts to ${dim}$HOME/.gemini/${reset}"
 
 # ── Update settings.json ─────────────────────────────────
 if [ ! -f "$SETTINGS_FILE" ]; then
