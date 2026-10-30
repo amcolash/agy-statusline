@@ -114,28 +114,6 @@ def main():
         sys.stdout.write("agy")
         return
 
-    # Asynchronously forward quota data to agy-babysitter web UI
-    try:
-        subprocess.Popen(
-            [
-                "curl",
-                "-s",
-                "-X",
-                "POST",
-                "http://127.0.0.1:8080/api/quota",
-                "-H",
-                "Content-Type: application/json",
-                "--data-raw",
-                input_str,
-                "--max-time",
-                "0.2",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-    except Exception:
-        pass
-
     try:
         data = json.loads(input_str)
     except Exception:
@@ -150,7 +128,8 @@ def main():
     cwd = data.get("cwd") or os.getcwd()
     dirname = os.path.basename(cwd)
 
-    ctx_pct = round(data.get("context_window", {}).get("used_percentage", 0))
+    ctx_used_raw = data.get("context_window", {}).get("used_percentage")
+    ctx_pct = round(ctx_used_raw or 0)
     git_branch, git_dirty = get_git_info(cwd)
 
     # ── Detect model pool (3p = Claude/Anthropic, gemini = Google) ──
@@ -164,6 +143,9 @@ def main():
     qwk = quotas.get(qwk_key) or {}
 
     bar_width = 7
+    q5h_obj = None
+    qwk_obj = None
+    daily_obj = None
 
     # 5h quota
     q5h_str = ""
@@ -176,6 +158,12 @@ def main():
         q5h_str = f"{pool_label} 5h {q5h_bar}  {q5h_color}{q5h_pct:.2f}%{RESET}"
         if q5h_rel:
             q5h_str += f" {DIM}⟳{RESET} {q5h_rel}"
+        q5h_obj = {
+            "usedPercentage": round(max(0.0, min(100.0, q5h_pct)), 2),
+            "remainingFraction": q5h_rem,
+            "resetTime": q5h.get("reset_time") or None,
+            "resetRelative": q5h_rel,
+        }
 
     # weekly quota
     qwk_str = ""
@@ -188,6 +176,12 @@ def main():
         qwk_str = f"{pool_label} 7d {qwk_bar}  {qwk_color}{qwk_pct:.2f}%{RESET}"
         if qwk_rel:
             qwk_str += f" {DIM}⟳{RESET} {qwk_rel}"
+        qwk_obj = {
+            "usedPercentage": round(max(0.0, min(100.0, qwk_pct)), 2),
+            "remainingFraction": qwk_rem,
+            "resetTime": qwk.get("reset_time") or None,
+            "resetRelative": qwk_rel,
+        }
 
     # daily remaining quota calculation (100% = 1 day allowance = 1/7th weekly quota)
     # anchored to local human calendar days, accounting for partial days when the cycle resets
@@ -260,8 +254,45 @@ def main():
             daily_bar = build_daily_bar(daily_pct, bar_width, today_allowance)
             daily_color = color_for_daily(daily_pct, today_allowance)
             daily_str = f"Daily Left {daily_bar}  {daily_color}{daily_pct:.2f}%{RESET}"
+            daily_obj = {
+                "percentage": round(daily_pct, 2),
+                "remainingDays": round(daily_left_days, 2),
+                "todayAllowance": round(today_allowance, 4),
+            }
         except Exception:
             pass
+
+    # Asynchronously forward computed quota data to agy-babysitter web UI
+    try:
+        forward_payload = json.dumps(
+            {
+                "model": model_name,
+                "modelId": model_info.get("id", ""),
+                "contextWindowUsed": ctx_used_raw,
+                "dailyLeft": daily_obj,
+                "quota7d": qwk_obj,
+                "quota5h": q5h_obj,
+            }
+        )
+        subprocess.Popen(
+            [
+                "curl",
+                "-s",
+                "-X",
+                "POST",
+                "http://127.0.0.1:8080/api/quota",
+                "-H",
+                "Content-Type: application/json",
+                "--data-raw",
+                forward_payload,
+                "--max-time",
+                "0.2",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        pass
 
     # ── Assemble Two Line Output ────────────────────────────
     ctx_color = color_for_pct(ctx_pct)
