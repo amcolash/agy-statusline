@@ -18,7 +18,7 @@ Quota 5h ●○○○○○○  15.00% ⟳ now │ Quota 7d ●○○○○○�
 | `Quota 5h` | 5-hour rolling quota consumption and reset time |
 | `Quota 7d` | Weekly quota consumption and reset time |
 
-> The quota pool shown (`claude` or `gemini`) is automatically detected based on the active model — no configuration needed.
+> The quota pool shown (Gemini Flash, Gemini Argon, or 3rd-party models like Claude/GPT) is automatically detected based on the active model — no configuration needed.
 
 ## Requirements
 

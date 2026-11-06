@@ -108,6 +108,28 @@ def get_git_info(cwd):
         return "", ""
 
 
+def resolve_quota_keys(model_id, model_name, quotas):
+    """Detects model pool and matches the corresponding 5h and weekly quota buckets."""
+    target = f"{model_id} {model_name}".lower()
+
+    # 1. Gemini Argon / Reasoning models (e.g. Gemini 4 Argon)
+    if "argon" in target:
+        qwk_key = next((k for k in quotas if "argon" in k and "weekly" in k), "gemini-argon-wtu-weekly")
+        q5h_key = next((k for k in quotas if "argon" in k and "5h" in k), None)
+        return "gemini-argon", q5h_key, qwk_key
+
+    # 2. Third-party models (Claude, Anthropic, GPT-OSS, etc.)
+    if any(x in target for x in ("claude", "anthropic", "gpt", "oss", "3p")):
+        qwk_key = next((k for k in quotas if "3p" in k and "weekly" in k), "3p-weekly")
+        q5h_key = next((k for k in quotas if "3p" in k and "5h" in k), "3p-5h")
+        return "3p", q5h_key, qwk_key
+
+    # 3. Default: Gemini Flash models (Gemini 3.8 Flash, 3.7 Flash, etc.)
+    qwk_key = next((k for k in quotas if "gemini" in k and "weekly" in k and "argon" not in k), "gemini-weekly")
+    q5h_key = next((k for k in quotas if "gemini" in k and "5h" in k and "argon" not in k), "gemini-5h")
+    return "gemini-flash", q5h_key, qwk_key
+
+
 def main():
     input_str = sys.stdin.read()
     if not input_str.strip():
@@ -132,15 +154,13 @@ def main():
     ctx_pct = round(ctx_used_raw or 0)
     git_branch, git_dirty = get_git_info(cwd)
 
-    # ── Detect model pool (3p = Claude/Anthropic, gemini = Google) ──
-    is_3p = any(x in model_id for x in ("claude", "anthropic", "3p"))
-    q5h_key = "3p-5h" if is_3p else "gemini-5h"
-    qwk_key = "3p-weekly" if is_3p else "gemini-weekly"
+    # ── Detect model pool & quota keys ────────────────────────
+    quotas = data.get("quota") or {}
+    pool_id, q5h_key, qwk_key = resolve_quota_keys(model_id, model_name, quotas)
     pool_label = "Quota"
 
-    quotas = data.get("quota") or {}
-    q5h = quotas.get(q5h_key) or {}
-    qwk = quotas.get(qwk_key) or {}
+    q5h = quotas.get(q5h_key) or {} if q5h_key else {}
+    qwk = quotas.get(qwk_key) or {} if qwk_key else {}
 
     bar_width = 7
     q5h_obj = None
@@ -268,6 +288,7 @@ def main():
             {
                 "model": model_name,
                 "modelId": model_info.get("id", ""),
+                "pool": pool_id,
                 "contextWindowUsed": ctx_used_raw,
                 "dailyLeft": daily_obj,
                 "quota7d": qwk_obj,
